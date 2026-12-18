@@ -85,8 +85,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install make
-        run: choco install make --no-progress -y
+      # make setup extracts the SDK and Dear ImGui with unzip, which the runner's Git Bash no longer ships.
+      - name: Install make and unzip
+        run: choco install make unzip --no-progress -y
 
       - name: Setup dependencies
         shell: bash
