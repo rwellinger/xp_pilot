@@ -45,6 +45,10 @@ std::string nearest_airport_id(double latitude, double longitude);
 // approach can still carry the previous airport's answer.
 std::string nearest_airport_id_now(double latitude, double longitude);
 
+// Distance in metres to the reference point of the airport nearest to the given position,
+// or infinity when there is none. Uncached: meant for a single decision, not per frame.
+float nearest_airport_distance_m(double latitude, double longitude);
+
 // Owns the runway-analysis feature toggle, persisted via the settings file.
 void set_analysis_enabled(bool on);
 bool analysis_enabled();

@@ -35,6 +35,8 @@ enum class FlightState : std::uint8_t
     Rolling,
     Airborne,
     Landed,
+    // Shut down at an off-field site (a rescue scene): the flight is paused, not over.
+    GroundStop,
     Shutdown
 };
 
@@ -95,11 +97,17 @@ struct FlightSession
     // the air can still be saved up to that landing.
     double active_seconds_at_last_landing = 0.0;
     double total_seconds_at_last_landing  = 0.0;
+    // Active sim time spent in the current ground stop.
+    double ground_stop_seconds = 0.0;
 
     bool in_progress() const
     {
-        return state == FlightState::Rolling || state == FlightState::Airborne || state == FlightState::Landed;
+        return state == FlightState::Rolling || state == FlightState::Airborne || state == FlightState::Landed ||
+               state == FlightState::GroundStop;
     }
+
+    // A ground stop belongs to the flight but is neither flown nor paused time.
+    bool flight_clock_running() const { return in_progress() && state != FlightState::GroundStop; }
 
     void reset() { *this = FlightSession{}; }
 };

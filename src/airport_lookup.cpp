@@ -22,6 +22,7 @@
 #include <XPLM/XPLMNavigation.h>
 #include <XPLM/XPLMUtilities.h>
 #include <ctime> // std::time, time_t
+#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
@@ -128,6 +129,18 @@ std::string AirportLookup::nearest_airport_id_now(double latitude, double longit
     XPLMGetNavAidInfo(ref, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, outID, nullptr, nullptr);
     s_nearest_id = outID;
     return s_nearest_id;
+}
+
+float AirportLookup::nearest_airport_distance_m(double latitude, double longitude)
+{
+    float      airport_lat = static_cast<float>(latitude);
+    float      airport_lon = static_cast<float>(longitude);
+    XPLMNavRef ref         = XPLMFindNavAid(nullptr, nullptr, &airport_lat, &airport_lon, nullptr, xplm_Nav_Airport);
+    if (ref == XPLM_NAV_NOT_FOUND)
+        return std::numeric_limits<float>::infinity();
+
+    XPLMGetNavAidInfo(ref, nullptr, &airport_lat, &airport_lon, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    return RunwayGeometry::distance_m(latitude, longitude, airport_lat, airport_lon);
 }
 
 void AirportLookup::request_runway_preload(const std::string &icao)

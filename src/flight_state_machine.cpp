@@ -197,8 +197,31 @@ Transition step_landed(FlightSession &session, LandingDetector &detector, const 
         return Transition::None;
 
     session.end_time = frame.wall_time;
-    session.state    = FlightState::Shutdown;
+    if (environment.nearest_airport_distance_m() > OFF_FIELD_SHUTDOWN_DISTANCE_M)
+    {
+        session.ground_stop_seconds = 0.0;
+        session.state               = FlightState::GroundStop;
+        return Transition::LandedToGroundStop;
+    }
+    session.state = FlightState::Shutdown;
     return Transition::LandedToShutdown;
+}
+
+// The end time stays at the shutdown: a flight that never lifts off again ended there.
+Transition step_ground_stop(FlightSession &session, const GroundContact &contact, const FrameInput &frame,
+                            const Environment &environment)
+{
+    if (session.ground_stop_seconds >= GROUND_STOP_TIMEOUT_SEC)
+    {
+        session.state = FlightState::Shutdown;
+        return Transition::GroundStopTimeout;
+    }
+    // A lift-off counts too: with a light as the trigger, the engine may run unnoticed.
+    if (environment.shutdown_triggered(session.aircraft_icao) && !lifted_off_again(session, contact, frame))
+        return Transition::None;
+
+    session.state = FlightState::Landed;
+    return Transition::GroundStopToLanded;
 }
 
 } // namespace
@@ -237,6 +260,12 @@ const char *transition_label(Transition transition)
         return "Landed -> Airborne (T&G)";
     case Transition::LandedToShutdown:
         return "Landed -> Shutdown";
+    case Transition::LandedToGroundStop:
+        return "Landed -> Ground stop (off-field)";
+    case Transition::GroundStopToLanded:
+        return "Ground stop -> Landed";
+    case Transition::GroundStopTimeout:
+        return "Ground stop -> Shutdown (timeout)";
     case Transition::ShutdownToIdle:
         return "Shutdown -> Idle";
     case Transition::None:
@@ -258,6 +287,8 @@ Transition step(FlightSession &session, LandingDetector &detector, const GroundC
         return step_airborne(session, detector, frame, environment);
     case FlightState::Landed:
         return step_landed(session, detector, contact, frame, environment);
+    case FlightState::GroundStop:
+        return step_ground_stop(session, contact, frame, environment);
     case FlightState::Shutdown:
         session.reset();
         return Transition::ShutdownToIdle;
@@ -284,18 +315,21 @@ void record_landing(FlightSession &session, const LandingData &landing)
 // would introduce.
 void accumulate_flight_time(FlightSession &session, const FrameInput &frame, float elapsed_sec)
 {
-    if (!session.in_progress())
+    const bool sim_running = frame.paused == 0 && frame.in_replay == 0;
+    if (session.state == FlightState::GroundStop && sim_running)
+        session.ground_stop_seconds += elapsed_sec;
+    if (!session.flight_clock_running())
         return;
 
     session.total_seconds += elapsed_sec;
-    if (frame.paused == 0 && frame.in_replay == 0)
+    if (sim_running)
         session.active_seconds += elapsed_sec;
 }
 
 bool record_pause_release(PauseTracker &tracker, FlightSession &session, const FrameInput &frame)
 {
     bool released = false;
-    if (!session.in_progress())
+    if (!session.flight_clock_running())
         tracker.pending = PauseEvent{};
     else
     {
@@ -365,7 +399,7 @@ PlacementOutcome placement_outcome(const FlightSession &session)
 {
     if (!session.in_progress())
         return PlacementOutcome::None;
-    if (session.state == FlightState::Landed)
+    if (session.state == FlightState::Landed || session.state == FlightState::GroundStop)
         return PlacementOutcome::SaveFlight;
     if (!session.landings.empty())
         return PlacementOutcome::SaveUpToLastLanding;

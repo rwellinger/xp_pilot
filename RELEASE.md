@@ -2,7 +2,17 @@
 
 Native plugin for **macOS (arm64 + x86_64 universal binary)**, **Linux (x86_64)** and **Windows**. Records flights, generates HTML logbook reports, rates landings, and keeps the altimeter in sync with actual QNH.
 
-### What's New in v1.11.0
+### What's New in v1.10.2
+
+  - **Fixed: shutting down at an off-field landing site split a mission into two flights** — a helicopter mission from the base to an accident scene, on to the hospital and back was saved as two flights as soon as the engine was shut down at the scene: one up to the landing site, a second one from there. Shutting down more than 2 km from the nearest airport now interrupts the flight instead of ending it. An on-screen notice reads *Ground stop - flight continues*, and restarting and lifting off carries on with the same flight, so the whole mission reads `LSZB → LS1 → … → LSZB` in a single report.
+    - The time on the ground after the shutdown is neither block time nor a pause. The report shows it as the ground time of that leg in the **Legs** table.
+    - A flight that does not lift off again is saved with the shutdown as its end: after 60 minutes on the ground (unpaused sim time), when the aircraft is relocated or another aircraft is loaded, or when X-Plane is closed.
+    - Shutting down at an airport, heliport or helipad still ends the flight as before. The 2 km are measured to the airport's reference point, so a landing site right next to an airfield also still ends the flight.
+    - Applies to every aircraft, with the shutdown trigger configured for it (engines, beacon or nav lights).
+  - `Log.txt` notes each ground stop as `Landed -> Ground stop (off-field)` and the restart as `Ground stop -> Landed`.
+  - No file format change; flight logs stay at `version: 9`.
+
+### What's New in v1.10.1
 
   - **About tile** — a sixth tile on the home screen introduces the developer behind xp_pilot, links to my other X-Plane plugins at [thwelly.ch/xplane-plugins](https://thwelly.ch/xplane-plugins/) and to [Buy Me a Coffee](https://buymeacoffee.com/thwelly), and shows the plugin's license and the third-party components it includes.
   - No file format change; flight logs stay at `version: 9`.
@@ -212,7 +222,7 @@ Native plugin for **macOS (arm64 + x86_64 universal binary)**, **Linux (x86_64)*
   - Conditions at touchdown — visibility, ceiling, temperature and precipitation, classified as VMC or IMC
   - Bounce detection — bounced landings are counted and the rating reflects the hardest touchdown
   - Touch-and-go support
-  - Multi-leg flights — off-field landing sites and the route flown between them
+  - Multi-leg flights — off-field landing sites and the route flown between them; a shutdown at a landing site interrupts the flight instead of ending it
   - Auto QNH: silent altimeter sync + optional on-screen warnings for mismatches and pilot/copilot disagreement
   - Manual QNH commands: `xp_pilot/qnh/set_qnh`, `xp_pilot/qnh/set_flightlevel`
   - Bindable logbook commands: `xp_pilot/logbook/toggle`, `xp_pilot/logbook/show_last_landing`

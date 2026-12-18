@@ -809,12 +809,17 @@ static void react_to_transition(FlightStateMachine::Transition transition, const
     case Transition::AirborneToLandedRotorcraft:
         LandingPopup::post(s_session.landings.back());
         break;
+    case Transition::LandedToGroundStop:
+        announce("Ground stop - flight continues", 6.f);
+        break;
     case Transition::IdleToRolling:
     case Transition::LandedToShutdown:
+    case Transition::GroundStopToLanded:
+    case Transition::GroundStopTimeout:
         break;
     }
     log_transition(FlightStateMachine::transition_label(transition), f);
-    if (transition == Transition::LandedToShutdown)
+    if (transition == Transition::LandedToShutdown || transition == Transition::GroundStopTimeout)
         finalize_flight();
 }
 
@@ -875,6 +880,11 @@ class SimEnvironment final : public FlightStateMachine::Environment
     }
 
     std::string nearest_airport() const override { return get_airport_id(); }
+
+    float nearest_airport_distance_m() const override
+    {
+        return AirportLookup::nearest_airport_distance_m(dr_d(dr_lat), dr_d(dr_lon));
+    }
 
     bool shutdown_triggered(const std::string &icao) const override { return ::shutdown_triggered(icao); }
 
@@ -1075,7 +1085,9 @@ static void end_session_on_placement()
         return;
     case PlacementOutcome::SaveFlight:
         XPLMDebugString("[xp_pilot] Aircraft repositioned after landing – saving flight\n");
-        s_session.end_time = std::time(nullptr);
+        // A ground stop already ended the flight at its shutdown.
+        if (s_session.state == FlightState::Landed)
+            s_session.end_time = std::time(nullptr);
         finalize_flight();
         return;
     case PlacementOutcome::SaveUpToLastLanding:
@@ -1236,6 +1248,12 @@ void FlightLogger::init()
 void FlightLogger::stop()
 {
     XPLMUnregisterFlightLoopCallback(triggers_cb, nullptr);
+    // Quitting the sim at a rescue site is a normal way for a mission to end.
+    if (s_session.state == FlightState::GroundStop)
+    {
+        XPLMDebugString("[xp_pilot] Plugin stopping during a ground stop – saving flight\n");
+        finalize_flight();
+    }
     // The worker touches statics of this translation unit — it must not outlive unload.
     AirportLookup::stop();
 }

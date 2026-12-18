@@ -40,6 +40,7 @@ class FakeEnvironment final : public FlightStateMachine::Environment
     std::string                      departure                       = "LSZH";
     std::string                      nearest                         = "LSZH";
     bool                             shutdown                        = false;
+    float                            airport_distance_m              = 0.f;
     mutable bool                     profile_requested_as_rotorcraft = false;
 
     FlightStateMachine::AircraftType identify_aircraft() const override { return aircraft; }
@@ -53,6 +54,7 @@ class FakeEnvironment final : public FlightStateMachine::Environment
     }
     std::string departure_airport() const override { return departure; }
     std::string nearest_airport() const override { return nearest; }
+    float       nearest_airport_distance_m() const override { return airport_distance_m; }
     bool        shutdown_triggered(const std::string &) const override { return shutdown; }
 
     std::array<int, 4> rating_thresholds(const FlightSession &) const override { return {-125, -250, -350, -600}; }
@@ -314,6 +316,121 @@ TEST_CASE("After landing, the arrival follows the nearest airport and taxiing do
     recorder.environment.shutdown = false;
     CHECK(recorder.step(parked()) == Transition::None);
     CHECK(recorder.session.arrival_icao == "LSZR");
+}
+
+namespace
+{
+
+constexpr float OFF_FIELD_M = FlightStateMachine::OFF_FIELD_SHUTDOWN_DISTANCE_M + 1.f;
+
+FrameInput parked_at(time_t wall_time)
+{
+    FrameInput frame = parked();
+    frame.wall_time  = wall_time;
+    return frame;
+}
+
+// Lands at a rescue site and shuts the engine down there.
+void shut_down_off_field(Recorder &recorder, time_t shutdown_time)
+{
+    recorder.fly_fixed_wing_to_first_landing();
+    recorder.environment.airport_distance_m = OFF_FIELD_M;
+    recorder.environment.shutdown           = true;
+    REQUIRE(recorder.step(parked_at(shutdown_time)) == Transition::LandedToGroundStop);
+}
+
+} // namespace
+
+TEST_CASE("Shutting down off-field pauses the flight, and a restart continues it", "[state_machine][ground_stop]")
+{
+    Recorder recorder;
+    shut_down_off_field(recorder, 1'700'001'000);
+    CHECK(recorder.session.state == FlightState::GroundStop);
+    CHECK(recorder.session.in_progress());
+    CHECK(recorder.session.end_time == 1'700'001'000);
+
+    recorder.environment.shutdown = false;
+    REQUIRE(recorder.step(parked()) == Transition::GroundStopToLanded);
+    REQUIRE(recorder.step(climbing()) == Transition::TouchAndGo);
+    FlightStateMachine::record_landing(recorder.session, landing_at("LSPH", 1'700'002'000));
+
+    REQUIRE(recorder.step(climbing()) == Transition::TouchAndGo);
+    FlightStateMachine::record_landing(recorder.session, landing_at("LSZB", 1'700'003'000));
+    recorder.environment.airport_distance_m = 300.f;
+    recorder.environment.shutdown           = true;
+    REQUIRE(recorder.step(parked_at(1'700'003'100)) == Transition::LandedToShutdown);
+    CHECK(recorder.session.landings.size() == 3);
+    CHECK(recorder.session.end_time == 1'700'003'100);
+}
+
+TEST_CASE("Shutting down within reach of an airport still ends the flight", "[state_machine][ground_stop]")
+{
+    Recorder recorder;
+    recorder.fly_fixed_wing_to_first_landing();
+    recorder.environment.airport_distance_m = FlightStateMachine::OFF_FIELD_SHUTDOWN_DISTANCE_M;
+    recorder.environment.shutdown           = true;
+    CHECK(recorder.step(parked()) == Transition::LandedToShutdown);
+}
+
+TEST_CASE("A ground stop counts neither as block time nor as pause", "[state_machine][ground_stop]")
+{
+    Recorder recorder;
+    shut_down_off_field(recorder, 1'700'001'000);
+    const double active_before = recorder.session.active_seconds;
+    const double total_before  = recorder.session.total_seconds;
+
+    recorder.hold(parked(), 600.f);
+
+    CHECK(recorder.session.active_seconds == Catch::Approx(active_before));
+    CHECK(recorder.session.total_seconds == Catch::Approx(total_before));
+    CHECK(recorder.session.ground_stop_seconds == Catch::Approx(600.0).margin(3 * FRAME_SEC));
+}
+
+TEST_CASE("A ground stop past the timeout ends the flight at the shutdown", "[state_machine][ground_stop]")
+{
+    Recorder recorder;
+    shut_down_off_field(recorder, 1'700'001'000);
+
+    CHECK(recorder.step(parked(), static_cast<float>(FlightStateMachine::GROUND_STOP_TIMEOUT_SEC) - 1.f) ==
+          Transition::None);
+    REQUIRE(recorder.step(parked_at(1'700'009'000), 1.f) == Transition::GroundStopTimeout);
+    CHECK(recorder.session.state == FlightState::Shutdown);
+    CHECK(recorder.session.end_time == 1'700'001'000);
+}
+
+TEST_CASE("Sim pause during a ground stop neither runs the timeout nor records a pause",
+          "[state_machine][ground_stop]")
+{
+    Recorder recorder;
+    PauseTracker tracker;
+    shut_down_off_field(recorder, 1'700'001'000);
+
+    FrameInput paused = parked_at(1'700'001'100);
+    paused.paused     = 1;
+    FlightStateMachine::record_pause_release(tracker, recorder.session, paused);
+    CHECK(recorder.step(paused, static_cast<float>(FlightStateMachine::GROUND_STOP_TIMEOUT_SEC)) == Transition::None);
+    const FrameInput resumed = parked_at(1'700'009'000);
+    CHECK_FALSE(FlightStateMachine::record_pause_release(tracker, recorder.session, resumed));
+
+    CHECK(recorder.session.ground_stop_seconds == Catch::Approx(0.0));
+    CHECK(recorder.session.pauses.empty());
+}
+
+TEST_CASE("Lifting off from a ground stop resumes the flight even while the trigger holds",
+          "[state_machine][ground_stop]")
+{
+    Recorder recorder;
+    shut_down_off_field(recorder, 1'700'001'000);
+
+    REQUIRE(recorder.step(climbing()) == Transition::GroundStopToLanded);
+    CHECK(recorder.step(climbing()) == Transition::TouchAndGo);
+}
+
+TEST_CASE("A placement during a ground stop saves the flight", "[state_machine][ground_stop]")
+{
+    Recorder recorder;
+    shut_down_off_field(recorder, 1'700'001'000);
+    CHECK(FlightStateMachine::placement_outcome(recorder.session) == PlacementOutcome::SaveFlight);
 }
 
 TEST_CASE("A placement decides between saving and discarding the session", "[state_machine]")

@@ -48,6 +48,15 @@ inline constexpr float ROTORCRAFT_GROUND_SETTLE_SEC = 3.0f;
 
 inline constexpr double TRACK_SAMPLE_INTERVAL_SEC = 10.0;
 
+// Shutting down this far from the nearest airport's reference point is a ground stop at
+// an off-field site, not the end of the flight. Measured against the reference point,
+// which is all the sim answers cheaply: generous, so that a far corner of a large airport
+// still ends the flight, at the price of a site close to an airfield ending it too.
+inline constexpr float OFF_FIELD_SHUTDOWN_DISTANCE_M = 2000.f;
+
+// A ground stop this long, in active sim time, ends the flight at the shutdown.
+inline constexpr double GROUND_STOP_TIMEOUT_SEC = 60.0 * 60.0;
+
 // Continuous ground and air time in active sim time. Outlives a session: it describes the
 // aircraft since it was placed, not the flight being recorded.
 struct GroundContact
@@ -84,6 +93,8 @@ class Environment
     // The airport cached while the aircraft stood still, else the nearest one.
     virtual std::string departure_airport() const                         = 0;
     virtual std::string nearest_airport() const                           = 0;
+    // Distance to the nearest airport's reference point; infinite when there is none.
+    virtual float       nearest_airport_distance_m() const                = 0;
     virtual bool        shutdown_triggered(const std::string &icao) const = 0;
 
     // The thresholds the session's landings are rated against.
@@ -106,6 +117,9 @@ enum class Transition : std::uint8_t
     AirborneToLandedRotorcraft,
     TouchAndGo,
     LandedToShutdown,
+    LandedToGroundStop,
+    GroundStopToLanded,
+    GroundStopTimeout,
     ShutdownToIdle
 };
 
@@ -120,8 +134,9 @@ Transition step(FlightSession &session, LandingDetector &detector, const GroundC
 // Ends the airborne phase with a completed landing.
 void record_landing(FlightSession &session, const LandingData &landing);
 
-// Flight time runs only while a flight is in progress; active time additionally stops
-// while the sim is paused or replaying.
+// Flight time runs only while a flight is in progress and not in a ground stop; active
+// time additionally stops while the sim is paused or replaying. A ground stop counts its
+// own active time towards the timeout instead.
 void accumulate_flight_time(FlightSession &session, const FrameInput &frame, float elapsed_sec);
 
 struct PauseTracker
