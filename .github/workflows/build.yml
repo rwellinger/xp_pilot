@@ -163,7 +163,7 @@ jobs:
           cd dist && zip -r xp_pilot.zip xp_pilot/
 
       - name: Create release with assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/xp_pilot.zip
           generate_release_notes: true
